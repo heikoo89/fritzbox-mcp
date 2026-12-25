@@ -11,8 +11,13 @@ registry is read too, so a running client needs no restart after `setx`.
   FRITZ_MCP_TIMEOUT    seconds, default 30
   FRITZ_MCP_NOTES      optional text added to the server instructions: what matters on your network
   FRITZ_MCP_KEY_HOSTS  optional "ip=name,ip=name": devices whose internet block gets a warning in the plan
+  FRITZ_DEVICES        optional "name=url,name=url": more FRITZ! devices in the mesh (repeaters, other boxes) that the read
+                       tools reach with device="name", e.g. "repeater=https://192.168.178.2:49443". Each one's login comes
+                       from FRITZ_DEVICE_<NAME>_PASSWORD and the optional FRITZ_DEVICE_<NAME>_USER (leave it unset on a
+                       device that asks only for a password, as repeaters do). Changes (plan/apply) stay on FRITZ_URL.
 """
 import os
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -47,6 +52,9 @@ class Config:
     web_url: str = ""
     cert_sha256: str = ""
     ca_file: str = ""
+    name: str = ""                 # "" for the main box, else the FRITZ_DEVICES name
+    password_only: bool = False    # the device logs in with a password alone (no user name)
+    devices: dict[str, "Config"] = field(default_factory=dict, repr=False)
 
     def __post_init__(self):
         if not self.web_url:
@@ -57,7 +65,14 @@ class Config:
 
     @property
     def configured(self) -> bool:
-        return bool(self.url and self.user and self.password)
+        return bool(self.url and self.password and (self.user or self.password_only))
+
+    @property
+    def env_hint(self) -> str:
+        """The variables that hold this device's login, for messages."""
+        if not self.name:
+            return "FRITZ_USER or FRITZ_PASSWORD"
+        return f"FRITZ_DEVICE_{self.name.upper().replace('-', '_')}_PASSWORD"
 
     @classmethod
     def from_env(cls, env=None) -> "Config":
@@ -72,9 +87,22 @@ class Config:
             ip, _, name = pair.partition("=")
             if ip.strip():
                 hosts[ip.strip()] = name.strip() or ip.strip()
-        return cls(url=(e.get("FRITZ_URL") or "https://fritz.box:49443").rstrip("/"), user=e.get("FRITZ_USER") or "",
+        cfg = cls(url=(e.get("FRITZ_URL") or "https://fritz.box:49443").rstrip("/"), user=e.get("FRITZ_USER") or "",
                    password=e.get("FRITZ_PASSWORD") or "", delete=sw("FRITZ_MCP_DELETE") == "1", timeout=timeout,
                    notes=(e.get("FRITZ_MCP_NOTES") or "").strip(), key_hosts=hosts,
                    web_url=(e.get("FRITZ_WEB_URL") or "").rstrip("/"),
                    cert_sha256=(e.get("FRITZ_CERT_SHA256") or "").replace(":", "").strip().lower(),
                    ca_file=(e.get("FRITZ_CA_FILE") or "").strip())
+        for pair in (e.get("FRITZ_DEVICES") or "").split(","):
+            name, _, url = (x.strip() for x in pair.partition("="))
+            name = name.lower()
+            if not name or not url or not DEVICE_NAME.match(name) or name in ("box", "main"):
+                continue
+            key = f"FRITZ_DEVICE_{name.upper().replace('-', '_')}"
+            user = e.get(f"{key}_USER") or ""
+            cfg.devices[name] = cls(url=url.rstrip("/"), user=user, password=e.get(f"{key}_PASSWORD") or "", timeout=timeout,
+                                    name=name, password_only=not user)
+        return cfg
+
+
+DEVICE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")

@@ -63,6 +63,7 @@ def _fault(code, desc):
 class FakeFritz:
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
+        self.user = USER          # "" for a repeater, which logs in with a password alone
         self.forwards = [{"NewExternalPort": "51820", "NewProtocol": "UDP", "NewInternalClient": "192.168.178.20", "NewInternalPort": "51820",
                           "NewEnabled": "1", "NewPortMappingDescription": "WireGuard", "NewRemoteHost": ""}]
         self.wlan = {1: {"NewSSID": "Home", "NewEnable": "1"}, 2: {"NewSSID": "Home 5G", "NewEnable": "1"}, 3: {"NewSSID": "Guest", "NewEnable": "0"}}
@@ -127,7 +128,7 @@ class FakeFritz:
         if req.url.port in (None, 443):
             return self.web(req)
         auth = req.headers.get("authorization", "")
-        if not auth.startswith("Digest ") or f'username="{USER}"' not in auth:
+        if not auth.startswith("Digest ") or f'username="{self.user}"' not in auth:
             return httpx.Response(401, headers={"WWW-Authenticate": 'Digest realm="F!Box SOAP-Auth", nonce="abc123", algorithm=MD5, qop="auth"'})
         path = req.url.path
         if req.method == "GET":
@@ -201,6 +202,12 @@ class FakeFritz:
                 return _soap(action, st, {**self.wlan[idx], "NewChannel": "6", "NewBeaconType": "11i", "NewX_AVM-DE_PossibleBeaconTypes": "x"})
             if action == "GetTotalAssociations":
                 return _soap(action, st, {"NewTotalAssociations": "4"})
+            if action == "GetGenericAssociatedDeviceInfo":
+                i = int(args["NewAssociatedDeviceIndex"])
+                if i >= 2:
+                    return _fault(713, "SpecifiedArrayIndexInvalid")
+                return _soap(action, st, {"NewAssociatedDeviceMACAddress": f"AA:BB:CC:00:02:0{i}", "NewAssociatedDeviceIPAddress": f"192.168.178.5{i}",
+                                          "NewX_AVM-DE_SignalStrength": str(40 + i), "NewX_AVM-DE_Speed": str(39 + i)})
             if action == "GetSecurityKeys":
                 return _soap(action, st, {"NewKeyPassphrase": WLAN_KEY, "NewWEPKey0": ""})
             if action == "SetEnable":

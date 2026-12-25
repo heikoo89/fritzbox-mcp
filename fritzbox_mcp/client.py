@@ -134,7 +134,7 @@ def _verify(cfg: Config, url: str, transport) -> ssl.SSLContext | bool:
 class Fritz:
     def __init__(self, cfg: Config, transport: httpx.BaseTransport | None = None):
         if not cfg.configured:
-            raise ToolFailure("FRITZ!Box is not configured", cause="FRITZ_USER or FRITZ_PASSWORD is missing in this MCP server's environment",
+            raise ToolFailure("FRITZ!Box is not configured", cause=f"{cfg.env_hint} is missing in this MCP server's environment",
                               retry="no", stop="set them in the user environment, restart the MCP client")
         register_secret(cfg.password)
         self.cfg = cfg
@@ -150,10 +150,12 @@ class Fritz:
         try:
             r = (client or self.http).request(method, path, **kw)
         except httpx.HTTPError as e:
-            raise ToolFailure("FRITZ!Box is unreachable", cause=f"{type(e).__name__}: {redact_text(str(e))[:200]}",
+            raise ToolFailure("FRITZ!Box is unreachable" + (f" (device '{self.cfg.name}')" if self.cfg.name else ""),
+                              cause=f"{type(e).__name__}: {redact_text(str(e))[:200]}",
                               retry="safe for reads; after a change, read the state before retrying", stop="check FRITZ_URL and the LAN") from None
         if r.status_code == 401:
-            raise ToolFailure("FRITZ!Box refused the login", cause="FRITZ_USER/FRITZ_PASSWORD wrong, or the box locked logins after failures",
+            raise ToolFailure("FRITZ!Box refused the login" + (f" of device '{self.cfg.name}'" if self.cfg.name else ""),
+                              cause=f"{self.cfg.env_hint} wrong, or the device locked logins after failures",
                               retry="no", stop="check the user in the FRITZ!Box (System > FRITZ!Box Users)")
         return r
 

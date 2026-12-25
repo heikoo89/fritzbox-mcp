@@ -27,9 +27,11 @@ INSTRUCTIONS = (
     "before planning it.")
 
 
-def instructions(notes: str = "") -> str:
-    """The fixed instructions, plus the owner's FRITZ_MCP_NOTES about their network when set."""
-    return INSTRUCTIONS + (f" About this network: {notes}" if notes else "")
+def instructions(notes: str = "", devices=()) -> str:
+    """The fixed instructions, plus the FRITZ_DEVICES names and the owner's FRITZ_MCP_NOTES when set."""
+    dev = (f" More FRITZ! devices in the mesh are reachable for reads with device=: {', '.join(sorted(devices))} "
+           "(changes always go to the main box)." if devices else "")
+    return INSTRUCTIONS + dev + (f" About this network: {notes}" if notes else "")
 
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -38,7 +40,7 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_
 
 def build(svc: Service | None = None):
     svc = svc or Service()
-    mcp = MCPServer("fritzbox", instructions=instructions(svc.cfg.notes))
+    mcp = MCPServer("fritzbox", instructions=instructions(svc.cfg.notes, svc.cfg.devices))
 
     def guarded(name):
         def deco(fn):
@@ -62,39 +64,42 @@ def build(svc: Service | None = None):
             return mcp.tool(name=f"fritzbox_{name}", annotations=ann, description=desc)(guarded(f"fritzbox_{name}")(fn))
         return deco
 
-    @tool("status", "Model, firmware, uptime, internet connection and public IP, line rates, DHCP range.")
-    def status() -> dict:
-        return svc.status()
+    @tool("status", "Model, firmware, uptime, internet connection and public IP, line rates, DHCP range. With device (a "
+                    "FRITZ_DEVICES name) only model, firmware and uptime: a repeater has no internet line.")
+    def status(device: str = "") -> dict:
+        target = svc.at(device)
+        return svc.status() if target is svc else target.device_info()
 
     @tool("hosts", "Every device the box knows: IP, MAC, name, active, LAN/Wi-Fi, port, speed, guest, internet blocked. "
-                   "active_only, query (matches any field).")
-    def hosts(active_only: bool = False, query: str = "") -> dict:
-        return svc.hosts(active_only, query)
+                   "active_only, query (matches any field). device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def hosts(active_only: bool = False, query: str = "", device: str = "") -> dict:
+        return svc.at(device).hosts(active_only, query)
 
-    @tool("mesh", "Mesh nodes (box, repeaters, clients) with their links and current rates.")
-    def mesh() -> dict:
-        return svc.mesh()
+    @tool("mesh", "Mesh nodes (box, repeaters, clients) with their links and current rates. device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def mesh(device: str = "") -> dict:
+        return svc.at(device).mesh()
 
-    @tool("wifi", "Wi-Fi interfaces by index: SSID, on/off, channel, standard, security, connected clients. Keys are never shown.")
-    def wifi() -> dict:
-        return svc.wifi()
+    @tool("wifi", "Wi-Fi interfaces by index: SSID, on/off, channel, standard, security, connected clients. Keys are never shown. "
+                  "clients=true also lists each connected device (MAC, IP, signal, rate). device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def wifi(clients: bool = False, device: str = "") -> dict:
+        return svc.at(device).wifi(clients)
 
     @tool("port_forwards", "Port forwards from the internet to LAN devices (TR-064 port mappings).")
     def port_forwards() -> dict:
         return svc.port_forwards()
 
-    @tool("services", "The box's TR-064 services (for fritzbox_actions / fritzbox_get).")
-    def services() -> dict:
-        return svc.services()
+    @tool("services", "The box's TR-064 services (for fritzbox_actions / fritzbox_get). device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def services(device: str = "") -> dict:
+        return svc.at(device).services()
 
-    @tool("actions", "The actions of one TR-064 service with their in/out arguments, and which ones are reads.")
-    def actions(service: str) -> dict:
-        return svc.actions(service)
+    @tool("actions", "The actions of one TR-064 service with their in/out arguments, and which ones are reads. device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def actions(service: str, device: str = "") -> dict:
+        return svc.at(device).actions(service)
 
     @tool("get", "Run one read action (Get* or X_AVM-DE_Get*) with NewName arguments, e.g. service 'Hosts', action "
-                 "'GetGenericHostEntry', args {'NewIndex': 0}. Secret-looking answer fields are masked.")
-    def get(service: str, action: str, args: dict[str, Any] | None = None) -> dict:
-        return svc.get(service, action, args)
+                 "'GetGenericHostEntry', args {'NewIndex': 0}. Secret-looking answer fields are masked. device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def get(service: str, action: str, args: dict[str, Any] | None = None, device: str = "") -> dict:
+        return svc.at(device).get(service, action, args)
 
     @tool("http_get", "GET any path on the box and return the answer (JSON parsed, text cut at 100000 characters, secrets masked). "
                       "base 'web' (default) is the web interface: the server logs in with login_sid.lua and adds sid itself, so leave "
@@ -102,9 +107,9 @@ def build(svc: Service | None = None):
                       "query; params go in params. AHA reads: path '/webservices/homeautoswitch.lua', params {'switchcmd': "
                       "'getdevicelistinfos'} (or getswitchlist, getswitchstate+ain, gettemperature+ain, getbasicdevicestats+ain). "
                       "Refused here, and sent through fritzbox_plan {op:'http'} instead: AHA commands not starting with 'get' "
-                      "(setswitchon, sethkrtsoll, setlevel...), data.lua and login_sid.lua.")
-    def http_get(path: str, params: dict[str, Any] | None = None, base: str = "web") -> dict:
-        return svc.http_get(path, params, base)
+                      "(setswitchon, sethkrtsoll, setlevel...), data.lua and login_sid.lua. device: \"\" for the box, or a FRITZ_DEVICES name (e.g. a repeater).")
+    def http_get(path: str, params: dict[str, Any] | None = None, base: str = "web", device: str = "") -> dict:
+        return svc.at(device).http_get(path, params, base)
 
     @tool("plan", "Plan changes; writes nothing. changes = list of {op:'port-forward', external_port, protocol:'TCP'|'UDP', internal_client, "
                   "internal_port?, description?, enabled?}, {op:'port-forward-delete', external_port, protocol} (a removal), "

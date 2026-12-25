@@ -9,7 +9,7 @@ An MCP server for a FRITZ!Box router. It talks TR-064 (SOAP over HTTPS on port 4
 | `fritzbox_status` | Model, firmware, uptime, internet connection, public IP, line rate, DHCP range |
 | `fritzbox_hosts` | Every device the box knows: IP, MAC, name, active, LAN or Wi-Fi, guest, internet blocked |
 | `fritzbox_mesh` | Mesh nodes and their links |
-| `fritzbox_wifi` | Wi-Fi interfaces by index: SSID, on or off, channel, security, client count (never the keys) |
+| `fritzbox_wifi` | Wi-Fi interfaces by index: SSID, on or off, channel, security, client count (never the keys); `clients=true` lists each connected device with its signal and rate |
 | `fritzbox_port_forwards` | Port forwards from the internet |
 | `fritzbox_services` | The box's TR-064 services |
 | `fritzbox_actions` | One service's actions, which of them are reads, and each input argument with its type, allowed values, range and default |
@@ -66,6 +66,7 @@ Make a separate user in the box (System > FRITZ!Box Users) with the right to cha
 | `FRITZ_MCP_TIMEOUT` | Seconds, default 30 |
 | `FRITZ_MCP_NOTES` | Optional text added to the server's instructions, for what the model should know about your network ("the NAS at .20 runs the VPN; the repeater in the attic carries the office") |
 | `FRITZ_MCP_KEY_HOSTS` | Optional `ip=name` pairs, comma separated. Blocking one of these devices' internet gets a warning in the plan |
+| `FRITZ_DEVICES` | Optional `name=url` pairs, comma separated: more FRITZ! devices in the mesh (repeaters, a second box). The read tools reach them with `device="name"`; plan and apply stay on `FRITZ_URL`. Each device's login is `FRITZ_DEVICE_<NAME>_PASSWORD`, plus `FRITZ_DEVICE_<NAME>_USER` only if it has user names (repeaters ask for a password alone) |
 | `MCP_STATE_DIR` | Where plans and the audit log go |
 
 On Windows, a variable set with `setx` is read from the registry, so a running client picks it up without a restart.

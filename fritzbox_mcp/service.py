@@ -78,6 +78,19 @@ class Service:
         self.audit, self.plans = self.engine.audit, self.engine.plans
         self._fritz: Fritz | None = None
         self._wan_svc: str | None = None
+        self._devices: dict[str, Service] = {}
+
+    def at(self, device: str = "") -> Service:
+        """This box ("" or "box"), or a FRITZ_DEVICES device for the read tools. Changes always go to this box."""
+        d = (device or "").strip().lower()
+        if d in ("", "box", "main"):
+            return self
+        if d not in self.cfg.devices:
+            known = ", ".join(["box", *sorted(self.cfg.devices)])
+            raise ToolFailure(f"unknown device '{device[:40]}'", cause=f"known devices: {known} (FRITZ_DEVICES)", retry="no", stop="")
+        if d not in self._devices:
+            self._devices[d] = Service(self.cfg.devices[d], self.transport)
+        return self._devices[d]
 
     @property
     def fritz(self) -> Fritz:
@@ -185,7 +198,27 @@ class Service:
                          "is_meshed": n.get("is_meshed"), "links": links})
         return ok(f"{len(rows)} mesh nodes", data={"items": rows})
 
-    def wifi(self) -> dict:
+    def device_info(self) -> dict:
+        """Model, firmware and uptime: what every FRITZ! device answers (a repeater has no internet line or DHCP)."""
+        info = self.fritz.call("DeviceInfo", "GetInfo")
+        data = {"device": self.cfg.name or "box", "model": info.get("NewModelName"), "firmware": info.get("NewSoftwareVersion"),
+                "uptime_h": round(int(info.get("NewUpTime") or 0) / 3600, 1)}
+        return ok(f"{data['model']} {data['firmware']}, up {data['uptime_h']} h", data=data)
+
+    def _clients(self, svc: str, n: int) -> list[dict]:
+        """The devices on one Wi-Fi interface: MAC, IP, signal (as the device reports it) and rate."""
+        out = []
+        for idx in range(min(n, 128)):
+            try:
+                c = self.fritz.call(svc, "GetGenericAssociatedDeviceInfo", {"NewAssociatedDeviceIndex": idx})
+            except ToolFailure:
+                break
+            sig, speed = c.get("NewX_AVM-DE_SignalStrength") or "", c.get("NewX_AVM-DE_Speed") or ""
+            out.append({"mac": c.get("NewAssociatedDeviceMACAddress"), "ip": c.get("NewAssociatedDeviceIPAddress") or None,
+                        "signal": int(sig) if sig.isdigit() else None, "speed_mbit": int(speed) if speed.isdigit() else None})
+        return out
+
+    def wifi(self, clients: bool = False) -> dict:
         rows = []
         for svc in self._wlans():
             i = self.fritz.call(svc, "GetInfo")
@@ -193,9 +226,12 @@ class Service:
                 assoc = int(self.fritz.call(svc, "GetTotalAssociations").get("NewTotalAssociations") or 0)
             except ToolFailure:
                 assoc = None
-            rows.append({"index": int(svc.rsplit(":", 1)[-1]), "ssid": i.get("NewSSID"), "enabled": i.get("NewEnable") == "1",
-                         "status": i.get("NewStatus"), "channel": i.get("NewChannel"), "standard": i.get("NewStandard"),
-                         "security": i.get("NewBeaconType"), "clients": assoc})
+            row = {"index": int(svc.rsplit(":", 1)[-1]), "ssid": i.get("NewSSID"), "enabled": i.get("NewEnable") == "1",
+                   "status": i.get("NewStatus"), "channel": i.get("NewChannel"), "standard": i.get("NewStandard"),
+                   "security": i.get("NewBeaconType"), "clients": assoc}
+            if clients and assoc:
+                row["client_list"] = self._clients(svc, assoc)
+            rows.append(row)
         return ok(f"{len(rows)} Wi-Fi interfaces, {sum(r['enabled'] for r in rows)} on", data={"items": rows})
 
     def port_forwards(self) -> dict:
